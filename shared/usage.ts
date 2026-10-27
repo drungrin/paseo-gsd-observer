@@ -54,17 +54,25 @@ export const BoardUsageSchema = z.object({
   sessions: CountSchema,
   totals: UsageTotalsSchema,
   models: z.array(UsageSlotSchema.extend({ model: ModelNameSchema.nullable(), host: HostSchema }).strict()).max(64),
+  /** The milestone the request's turns were counted against as current; null when neither the roadmap nor the branch names one. */
+  current: MilestoneIdSchema.nullable(),
   /** Usage per roadmap milestone; `id` null is the current milestone when the roadmap does not list it. */
   milestones: z.array(UsageSlotSchema.extend({ id: MilestoneIdSchema.nullable() }).strict()).max(129),
   unpriced: z.array(ModelNameSchema).max(32),
-  /** Usage of each task's subagents, with the first and last turn time, by task id. */
-  tasks: z.array(UsageSlotSchema.extend({ id: TaskIdSchema, durationS: SecondsSchema, first: TimestampSchema.nullable(), last: TimestampSchema.nullable() }).strict()).max(512),
+  /**
+   * Usage of each task's subagents, with the first and last turn time, by milestone and task id: task ids start over in every
+   * milestone. Without a requested milestone these are the current milestone's tasks, which is what the plan on the board lists.
+   */
+  tasks: z.array(UsageSlotSchema.extend({ milestone: MilestoneIdSchema.nullable(), id: TaskIdSchema, durationS: SecondsSchema, first: TimestampSchema.nullable(), last: TimestampSchema.nullable() }).strict()).max(512),
   /** GSD Core: usage of each plan's executors, with the first and last turn time, by plan id. */
   plans: z.array(UsageSlotSchema.extend({ id: PlanLaneSchema, durationS: SecondsSchema, first: TimestampSchema.nullable(), last: TimestampSchema.nullable() }).strict()).max(512),
   /** GSD Core: usage of each phase's agents, its plans' executors included. */
   phases: z.array(UsageSlotSchema.extend({ id: PhaseIdSchema, durationS: SecondsSchema }).strict()).max(256),
-  /** Turns and cost per lane in each ten-minute bucket that had any, oldest first. */
-  activity: z.array(z.object({ lane: ActivityLaneSchema, at: TimestampSchema, turns: CountSchema, cost: CostSchema.nullable() }).strict()).max(ACTIVITY_LIMIT),
+  /**
+   * Turns and cost per milestone and lane in each ten-minute bucket that had any, oldest first. A milestone is told from its
+   * neighbours by ship date, as the cost split is, so a task id is only meaningful together with its milestone.
+   */
+  activity: z.array(z.object({ milestone: MilestoneIdSchema.nullable(), lane: ActivityLaneSchema, at: TimestampSchema, turns: CountSchema, cost: CostSchema.nullable() }).strict()).max(ACTIVITY_LIMIT),
   /** More buckets had activity than the limit; the oldest are left out. */
   activityLimited: z.boolean(),
 }).strict();
@@ -85,7 +93,13 @@ export const LedgerPageSchema = z.object({
   records: z.array(LedgerRecordSchema).max(500),
 }).strict();
 
-export const usageRpc = defineRpc({ name: "gsd-observer.usage", input: z.object({ workspaceId: WorkspaceIdSchema }).strict(), output: BoardUsageSchema });
+/** "current" is the milestone the roadmap or the branch names as current; "all" every milestone, each told apart. */
+export const UsageScopeSchema = z.union([z.enum(["current", "all"]), MilestoneIdSchema]);
+/**
+ * `milestone` limits the activity and the per-task figures to one milestone. Without it the activity covers the whole workspace,
+ * which is what a recent-activity gauge wants, and the tasks are the current milestone's.
+ */
+export const usageRpc = defineRpc({ name: "gsd-observer.usage", input: z.object({ workspaceId: WorkspaceIdSchema, milestone: UsageScopeSchema.optional() }).strict(), output: BoardUsageSchema });
 export const ledgerRpc = defineRpc({
   name: "gsd-observer.ledger",
   input: z.object({ workspaceId: WorkspaceIdSchema, offset: CountSchema.max(10_000_000), limit: z.number().int().min(1).max(500), anchor: CountSchema.max(10_000_000).optional() }).strict(),
@@ -95,6 +109,7 @@ export const ledgerRpc = defineRpc({
 export type BoardUsage = z.infer<typeof BoardUsageSchema>;
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>;
 export type UsageSlot = z.infer<typeof UsageSlotSchema>;
+export type UsageScope = z.infer<typeof UsageScopeSchema>;
 export type UsageTask = BoardUsage["tasks"][number];
 export type UsagePlan = BoardUsage["plans"][number];
 export type UsagePhase = BoardUsage["phases"][number];

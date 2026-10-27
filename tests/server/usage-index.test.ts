@@ -57,24 +57,85 @@ describe("usage index", () => {
   it("spends per task and counts turns in ten-minute buckets per lane", async () => {
     await write(join(base, "codex", "2026", "09", "10", "worker.jsonl"), codexWorker(root, "T007"));
     const usage = await index().usage(query());
-    expect(usage.tasks).toEqual([{ id: "T007", turns: 2, tokens: 3150, cost: 0.28, durationS: 60, first: "2026-09-10T10:00:31.000Z", last: "2026-09-10T10:01:01.000Z" }]);
+    expect(usage.tasks).toEqual([{ milestone: "M002", id: "T007", turns: 2, tokens: 3150, cost: 0.28, durationS: 60, first: "2026-09-10T10:00:31.000Z", last: "2026-09-10T10:01:01.000Z" }]);
     expect(usage.activity).toEqual([
-      { lane: "orchestrator", at: "2026-09-01T09:00:00.000Z", turns: 1, cost: null },
-      { lane: "subagents", at: "2026-09-01T09:00:00.000Z", turns: 1, cost: null },
+      { milestone: "M002", lane: "orchestrator", at: "2026-09-01T09:00:00.000Z", turns: 1, cost: null },
+      { milestone: "M002", lane: "subagents", at: "2026-09-01T09:00:00.000Z", turns: 1, cost: null },
       // Buckets keep four decimals, as the ledger does; totals round to cents.
-      { lane: "orchestrator", at: "2026-09-10T10:00:00.000Z", turns: 2, cost: 0.279 },
-      { lane: "T007", at: "2026-09-10T10:00:00.000Z", turns: 2, cost: 0.279 },
+      { milestone: "M002", lane: "orchestrator", at: "2026-09-10T10:00:00.000Z", turns: 2, cost: 0.279 },
+      { milestone: "M002", lane: "T007", at: "2026-09-10T10:00:00.000Z", turns: 2, cost: 0.279 },
     ]);
     expect(usage.activityLimited).toBe(false);
     expect(usage.totals.turns).toBe(6);
+  });
+
+  describe("task ids that start over in every milestone", () => {
+    /** The same task id, T007, worked in M001 (before 2026-09-05) and again in M002; the Claude turns of 2026-09-01 are M001's too. */
+    const twoMilestones = async () => {
+      await write(join(base, "codex", "2026", "09", "10", "worker.jsonl"), codexWorker(root, "T007"));
+      await write(join(base, "codex", "2026", "09", "02", "old-worker.jsonl"), codexWorker(root, "T007").replaceAll("2026-09-10", "2026-09-02"));
+      return query({ shipped: [["2026-09-05", "M001"]] });
+    };
+    const lanes = (usage: Awaited<ReturnType<ReturnType<typeof index>["usage"]>>) => usage.activity.filter((bucket) => bucket.lane === "T007").map((bucket) => [bucket.milestone, bucket.at.slice(0, 10), bucket.turns]);
+
+    it("counts a task per milestone, and an unscoped request lists the current milestone's tasks only", async () => {
+      const usage = await index().usage(await twoMilestones());
+      expect(usage.current).toBe("M002");
+      expect(usage.tasks.map((task) => [task.milestone, task.id, task.first?.slice(0, 10)])).toEqual([["M002", "T007", "2026-09-10"]]);
+      // The activity is the whole workspace's, each bucket told by the milestone it falls in.
+      expect(lanes(usage)).toEqual([["M001", "2026-09-02", 2], ["M002", "2026-09-10", 2]]);
+      expect(usage.totals.turns).toBe(8);
+    });
+
+    it("limits the activity and the tasks to the milestone asked for, or to the current one", async () => {
+      const q = await twoMilestones();
+      const old = await index().usage({ ...q, milestone: "M001" });
+      expect(lanes(old)).toEqual([["M001", "2026-09-02", 2]]);
+      expect(old.activity.every((bucket) => bucket.milestone === "M001")).toBe(true);
+      expect(old.tasks).toEqual([expect.objectContaining({ milestone: "M001", id: "T007", turns: 2, first: "2026-09-02T10:00:31.000Z" })]);
+      // Totals and the per-milestone cost split stay the workspace's.
+      expect(old.totals.turns).toBe(8);
+      expect(old.milestones.map((entry) => entry.id)).toEqual(["M001", "M002"]);
+
+      const current = await index().usage({ ...q, milestone: "current" });
+      expect(lanes(current)).toEqual([["M002", "2026-09-10", 2]]);
+      expect(current.activity.every((bucket) => bucket.milestone === "M002")).toBe(true);
+      expect(current.tasks.map((task) => [task.milestone, task.id])).toEqual([["M002", "T007"]]);
+    });
+
+    it("keeps every milestone's task apart when asked for all of them", async () => {
+      const usage = await index().usage({ ...(await twoMilestones()), milestone: "all" });
+      expect(usage.tasks.map((task) => [task.milestone, task.id, task.turns])).toEqual([["M001", "T007", 2], ["M002", "T007", 2]]);
+      expect(lanes(usage)).toEqual([["M001", "2026-09-02", 2], ["M002", "2026-09-10", 2]]);
+    });
+
+    it("gives each milestone its own activity budget, so an old one is not cut off by a long history", async () => {
+      const start = Date.UTC(2026, 0, 1);
+      const long = Array.from({ length: ACTIVITY_LIMIT + 5 }, (_, i) => response(`old_${i}`, new Date(start + i * ACTIVITY_BUCKET_MS).toISOString(), 1));
+      await write(join(base, "claude", "projects", slug(root), "long.jsonl"), `${[...long, response("new_0", "2027-01-02T09:00:00.000Z", 1)].join("\n")}\n`);
+      const q = query({ shipped: [["2026-12-31", "M001"]] });
+      const first = await index().usage({ ...q, milestone: "M001" });
+      expect(first).toMatchObject({ activityLimited: true });
+      expect(first.activity).toHaveLength(ACTIVITY_LIMIT);
+      const second = await index().usage({ ...q, milestone: "M002" });
+      expect(second.activityLimited).toBe(false);
+      expect(second.activity.map((bucket) => [bucket.milestone, bucket.at])).toEqual([["M002", "2027-01-02T09:00:00.000Z"]]);
+    });
+
+    it("treats a current milestone the schema cannot carry as none, instead of failing the read", async () => {
+      const usage = await index().usage({ ...query({ current: "M1234567" }), milestone: "current" });
+      expect(usage.availability).toBe("available");
+      expect(usage.current).toBeNull();
+      expect(usage.activity.every((bucket) => bucket.milestone === null)).toBe(true);
+    });
   });
 
   it("places a turn whose time does not parse nowhere, and still counts it", async () => {
     await write(join(base, "codex", "2026", "09", "10", "worker.jsonl"), codexWorker(root, "T007").replace('"timestamp":"2026-09-10T10:01:01.000Z"', '"timestamp":"soon"'));
     const usage = await index().usage(query());
     expect(usage.availability).toBe("available");
-    expect(usage.tasks).toEqual([expect.objectContaining({ id: "T007", turns: 2, first: "2026-09-10T10:00:31.000Z", last: "2026-09-10T10:00:31.000Z" })]);
-    expect(usage.activity.filter((bucket) => bucket.lane === "T007")).toEqual([{ lane: "T007", at: "2026-09-10T10:00:00.000Z", turns: 1, cost: 0.114 }]);
+    expect(usage.tasks).toEqual([expect.objectContaining({ milestone: "M002", id: "T007", turns: 2, first: "2026-09-10T10:00:31.000Z", last: "2026-09-10T10:00:31.000Z" })]);
+    expect(usage.activity.filter((bucket) => bucket.lane === "T007")).toEqual([{ milestone: "M002", lane: "T007", at: "2026-09-10T10:00:00.000Z", turns: 1, cost: 0.114 }]);
   });
 
   it("keeps the newest activity buckets when there are more than the limit, and says so", async () => {
@@ -201,6 +262,18 @@ describe("usage index for a GSD Core workspace", () => {
     expect(usage.phases).toEqual([{ id: "61", turns: 5, tokens: 120 + 60 + 120 + 60 + 1050, cost: 0.11, durationS: 30 }]);
     const lanes = new Set(usage.activity.map((bucket) => bucket.lane));
     expect([...lanes].sort()).toEqual(["61", "61-3", "61-4", "orchestrator", "subagents"]);
+  });
+
+  it("has no milestones, so a request's scope leaves its plans and activity alone", async () => {
+    await writeCore();
+    const unscoped = await index().usage(coreQuery());
+    for (const milestone of ["current", "all", "M001"] as const) {
+      const usage = await index().usage({ ...coreQuery(), milestone });
+      expect(usage.plans).toEqual(unscoped.plans);
+      expect(usage.activity).toEqual(unscoped.activity);
+      expect(usage.activity.every((bucket) => bucket.milestone === null)).toBe(true);
+      expect(usage.current).toBeNull();
+    }
   });
 
   it("labels each turn by its command or role in the ledger, with its plan or phase", async () => {

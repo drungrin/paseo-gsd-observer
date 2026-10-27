@@ -6,14 +6,14 @@ import { createSnapshotObserver, type SnapshotBuilder, type SnapshotObserver, ty
 import { resolveWorkspaceRoot } from "./server/workspace-root.js";
 import { createUsageIndex, type UsageIndex } from "./server/usage-index.js";
 import { BoardSnapshotSchema, boardRpc, type BoardRequest, type BoardResponse, type BoardSnapshot } from "./shared/board-rpc.js";
-import { ledgerRpc, usageRpc, type BoardUsage, type LedgerPage } from "./shared/usage.js";
+import { ledgerRpc, usageRpc, type BoardUsage, type LedgerPage, type UsageScope } from "./shared/usage.js";
 
 const MAX_OBSERVATIONS = 8;
 const INACTIVE_TTL_MS = 60_000;
 // Host session logs can be large; a request reads for at most this long and reports whether it finished.
 const USAGE_BUDGET_MS = 6_000;
 type Observation = { workspaceId: string; root: string; observer: SnapshotObserver; lastUsed: number };
-export type UsageRequest = { workspaceId: string };
+export type UsageRequest = { workspaceId: string; milestone?: UsageScope };
 export type LedgerRequest = { workspaceId: string; offset: number; limit: number; anchor?: number };
 export type BoardService = {
   handle(input: BoardRequest, paseo?: unknown): Promise<BoardResponse>;
@@ -77,12 +77,12 @@ export function createBoardService({ resolveWorkspace, readInventory = (director
     const current = milestones.find((milestone) => milestone.current)?.id ?? /M\d{3,}/.exec(path?.state.branch ?? "")?.[0] ?? null;
     return { workspaceId, flavor: "gsd-path" as const, roots, shipped, current, budgetMs: USAGE_BUDGET_MS };
   };
-  const noUsage = (workspaceId: string): BoardUsage => ({ workspaceId, observedAt: clock().toISOString(), availability: "unavailable", complete: true, limited: false, pricing: "missing", sessions: 0,
+  const noUsage = (workspaceId: string): BoardUsage => ({ workspaceId, observedAt: clock().toISOString(), availability: "unavailable", complete: true, limited: false, pricing: "missing", sessions: 0, current: null,
     totals: { turns: 0, prompts: 0, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: null, pricedTurns: 0, durationS: 0, timedTurns: 0 }, models: [], milestones: [], unpriced: [], tasks: [], plans: [], phases: [], activity: [], activityLimited: false });
   return {
     async usage(input, paseo) {
       const query = await usageQuery(input.workspaceId, paseo);
-      return query ? usageIndex.usage(query).catch(() => noUsage(input.workspaceId)) : noUsage(input.workspaceId);
+      return query ? usageIndex.usage({ ...query, milestone: input.milestone }).catch(() => noUsage(input.workspaceId)) : noUsage(input.workspaceId);
     },
     async ledger(input, paseo) {
       const query = await usageQuery(input.workspaceId, paseo);

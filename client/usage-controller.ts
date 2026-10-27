@@ -1,4 +1,4 @@
-import { LEDGER_PAGE, type BoardUsage, type LedgerPage, type LedgerRecord } from "../shared/usage.js";
+import { LEDGER_PAGE, type BoardUsage, type LedgerPage, type LedgerRecord, type UsageScope } from "../shared/usage.js";
 
 /**
  * Host usage and the turn ledger for one workspace, fetched apart from the board snapshot: reading session logs can take
@@ -20,9 +20,11 @@ export type UsageController = {
 const emptyLedger = (): LedgerState => ({ loaded: false, loading: false, error: null, complete: true, total: 0, records: [] });
 export const createUsageState = (): UsageViewState => ({ usage: null, loading: false, error: null, ledger: emptyLedger() });
 
-export function createUsageController({ workspaceId, callUsageRpc, callLedgerRpc, retryMs = 1_500, maxRetries = 20, clock = Date.now }: {
+export function createUsageController({ workspaceId, milestone, callUsageRpc, callLedgerRpc, retryMs = 1_500, maxRetries = 20, clock = Date.now }: {
   workspaceId: string;
-  callUsageRpc: (input: { workspaceId: string }) => Promise<BoardUsage>;
+  /** Limits the activity and the per-task figures to one milestone; a controller reads one scope for its whole life. */
+  milestone?: UsageScope;
+  callUsageRpc: (input: { workspaceId: string; milestone?: UsageScope }) => Promise<BoardUsage>;
   callLedgerRpc: (input: { workspaceId: string; offset: number; limit: number; anchor?: number }) => Promise<LedgerPage>;
   retryMs?: number;
   maxRetries?: number;
@@ -43,7 +45,7 @@ export function createUsageController({ workspaceId, callUsageRpc, callLedgerRpc
     readAt = clock();
     set({ loading: true, error: null });
     try {
-      const usage = await callUsageRpc({ workspaceId });
+      const usage = await callUsageRpc(milestone ? { workspaceId, milestone } : { workspaceId });
       set({ usage, loading: false });
       // A partial read resumes on the server, so asking again shows more until every session file has been read.
       if (!usage.complete && retries < maxRetries && !disposed) { retries += 1; retry = setTimeout(() => { retry = undefined; void read(); }, retryMs); }

@@ -2,8 +2,8 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, sep } from "node:path";
-import { TaskIdSchema } from "../shared/path.js";
-import { ACTIVITY_BUCKET_MS, ACTIVITY_LIMIT, ActivityLaneSchema, PlanLaneSchema, BoardUsageSchema, LedgerPageSchema, LedgerRecordSchema, ModelNameSchema, type ActivityLane, type BoardUsage, type LedgerPage, type LedgerRecord, type UsageSlot } from "../shared/usage.js";
+import { MilestoneIdSchema, TaskIdSchema } from "../shared/path.js";
+import { ACTIVITY_BUCKET_MS, ACTIVITY_LIMIT, ActivityLaneSchema, PlanLaneSchema, BoardUsageSchema, LedgerPageSchema, LedgerRecordSchema, ModelNameSchema, type ActivityLane, type BoardUsage, type LedgerPage, type LedgerRecord, type UsageScope, type UsageSlot } from "../shared/usage.js";
 import { agentLabel, consumeLine, laneOf, costFor, newSessionState, roundHalfEven, type HostName, type HostRecord, type Price, type SessionFlavor, type SessionState, type SubagentMeta } from "./host-sessions.js";
 
 /**
@@ -29,8 +29,11 @@ const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NO
 
 type FileEntry = { dev: number; ino: number; offset: number; skipping: boolean; state: SessionState };
 type Head = { dev: number; ino: number; size: number; cwd: string | null };
-/** `budgetMs` starts when the request's turn comes, not while it waits behind another workspace's. */
-export type UsageQuery = { workspaceId: string; flavor: SessionFlavor; roots: readonly string[]; shipped: readonly (readonly [string, string])[]; current: string | null; budgetMs: number };
+/**
+ * `budgetMs` starts when the request's turn comes, not while it waits behind another workspace's. `milestone` limits the activity and
+ * the per-task figures to one milestone; without it the activity covers the workspace and the tasks are the current milestone's.
+ */
+export type UsageQuery = { workspaceId: string; flavor: SessionFlavor; roots: readonly string[]; shipped: readonly (readonly [string, string])[]; current: string | null; budgetMs: number; milestone?: UsageScope };
 /** `anchor` is the total the first page reported: later pages page through those turns, so new ones never repeat a row. */
 export type LedgerQuery = UsageQuery & { offset: number; limit: number; anchor: number | null };
 export type UsageIndex = { usage(query: UsageQuery): Promise<BoardUsage>; ledger(query: LedgerQuery): Promise<LedgerPage> };
@@ -264,10 +267,12 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
   const add = (target: UsageSlot & { priced: number }, tokens: number, cost: number | null) => { target.turns += 1; target.tokens += tokens; if (cost !== null) { target.cost = (target.cost ?? 0) + cost; target.priced += 1; } };
   const finish = ({ priced, ...value }: UsageSlot & { priced: number }): UsageSlot => ({ ...value, cost: priced ? roundHalfEven(value.cost ?? 0, 2) : null });
 
-  type Span = UsageSlot & { priced: number; durationS: number; first: number; last: number };
-  /** Each task's or plan's usage, with its first and last turn time, in id order; plan numbers compare as numbers ("61-10" after "61-9"). */
-  const spans = (map: ReadonlyMap<string, Span>, numeric = false) => [...map].sort(([left], [right]) => numeric ? left.localeCompare(right, "en", { numeric: true }) : left.localeCompare(right)).slice(0, 512)
-    .map(([id, { durationS, first, last, ...value }]) => ({ id, ...finish(value), durationS: roundHalfEven(durationS, 1), first: Number.isFinite(first) ? new Date(first).toISOString() : null, last: Number.isFinite(last) ? new Date(last).toISOString() : null }));
+  type Span = UsageSlot & { priced: number; durationS: number; first: number; last: number; milestone: string | null };
+  /** Each task's or plan's usage, with its first and last turn time, by milestone then id; plan numbers compare as numbers ("61-10" after "61-9"). */
+  const spans = (map: ReadonlyMap<string, Span>, numeric = false) => [...map].sort(([left, a], [right, b]) => (a.milestone ?? "~").localeCompare(b.milestone ?? "~") || (numeric ? left.localeCompare(right, "en", { numeric: true }) : left.localeCompare(right))).slice(0, 512)
+    .map(([key, { durationS, first, last, milestone, ...value }]) => ({ id: key.slice(key.indexOf("|") + 1), milestone, ...finish(value), durationS: roundHalfEven(durationS, 1), first: Number.isFinite(first) ? new Date(first).toISOString() : null, last: Number.isFinite(last) ? new Date(last).toISOString() : null }));
+  /** GSD Core plans belong to no milestone. */
+  const untagged = <T extends { milestone: unknown }>(entries: readonly T[]) => entries.map(({ milestone: _milestone, ...entry }) => entry);
 
   /** The daemon's `spend_for`: a record dated on or before a milestone's ship date belongs to the earliest such milestone, later ones to the current milestone. */
   function summarize(query: UsageQuery, collected: Collected): BoardUsage {
@@ -278,11 +283,19 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
     const models = new Map<string, UsageSlot & { priced: number; model: string | null; host: HostName }>();
     const milestones = new Map<string | null, UsageSlot & { priced: number }>();
     const unpriced: string[] = [];
-    const tasks = new Map<string, UsageSlot & { priced: number; durationS: number; first: number; last: number }>();
-    const plans = new Map<string, UsageSlot & { priced: number; durationS: number; first: number; last: number }>();
+    const tasks = new Map<string, Span>();
+    const plans = new Map<string, Span>();
     const phases = new Map<string, UsageSlot & { priced: number; durationS: number }>();
     const core = query.flavor === "gsd-core";
-    const activity = new Map<string, { lane: ActivityLane; at: string; turns: number; cost: number; priced: number }>();
+    const activity = new Map<string, { milestone: string | null; lane: ActivityLane; at: string; turns: number; cost: number; priced: number }>();
+    // A milestone id the schema cannot carry (more than six digits, from a branch name) is no milestone at all.
+    const tag = (id: string | null | undefined) => id && MilestoneIdSchema.safeParse(id).success ? id : null;
+    const current = tag(query.current);
+    // GSD Core has no milestones, so a request's scope means nothing there.
+    const wanted = core || query.milestone === undefined ? undefined : query.milestone === "current" ? current : query.milestone;
+    const inActivity = (milestone: string | null) => wanted === undefined || wanted === "all" || wanted === milestone;
+    // The plan on the board is the current milestone's, so that is what an unscoped request counts per task.
+    const inTasks = (milestone: string | null) => wanted === undefined ? core || milestone === current : wanted === "all" || wanted === milestone;
     for (const record of records) {
       const cost = costFor(config.prices, record.model, record.tokensIn, record.tokensCached, record.tokensOut);
       const tokens = record.tokensIn + record.tokensCached + record.tokensOut;
@@ -299,10 +312,11 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
       add(modelSlot, tokens, cost);
       const day = (record.at ?? "").slice(0, 10);
       // GSD Core records no ship dates, so its usage is split by plan and phase instead of by milestone.
+      const placed = core ? null : (day ? shipped.find(([date]) => day <= date)?.[1] : undefined) ?? query.current;
+      const milestone = tag(placed);
       if (!core) {
-        const milestone = (day ? shipped.find(([date]) => day <= date)?.[1] : undefined) ?? query.current;
-        const milestoneSlot = milestones.get(milestone) ?? slot();
-        milestones.set(milestone, milestoneSlot);
+        const milestoneSlot = milestones.get(placed) ?? slot();
+        milestones.set(placed, milestoneSlot);
         add(milestoneSlot, tokens, cost);
       }
       // A task id the schema cannot carry (more than six digits) counts with the other subagents.
@@ -314,9 +328,11 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
         // A GSD Core lane is a plan ("61-3") or a phase ("61"); a plan's turns also count toward its phase.
         const plan = core && PlanLaneSchema.safeParse(lane).success;
         const spans = core ? plan ? plans : null : tasks;
-        if (spans) {
-          const spanSlot = spans.get(lane) ?? { ...slot(), durationS: 0, first: Infinity, last: -Infinity };
-          spans.set(lane, spanSlot);
+        // Task ids start over in every milestone, so a task is kept apart by the milestone it ran in.
+        if (spans && inTasks(milestone)) {
+          const key = `${milestone ?? ""}|${lane}`;
+          const spanSlot = spans.get(key) ?? { ...slot(), milestone, durationS: 0, first: Infinity, last: -Infinity };
+          spans.set(key, spanSlot);
           add(spanSlot, tokens, cost);
           spanSlot.durationS += record.durationS ?? 0;
           if (Number.isFinite(time)) { spanSlot.first = Math.min(spanSlot.first, time); spanSlot.last = Math.max(spanSlot.last, time); }
@@ -329,29 +345,30 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
           phaseSlot.durationS += record.durationS ?? 0;
         }
       }
-      if (Number.isFinite(time)) {
+      if (Number.isFinite(time) && inActivity(milestone)) {
         const at = new Date(Math.floor(time / ACTIVITY_BUCKET_MS) * ACTIVITY_BUCKET_MS).toISOString();
-        const bucket = activity.get(`${lane}|${at}`) ?? { lane, at, turns: 0, cost: 0, priced: 0 };
-        activity.set(`${lane}|${at}`, bucket);
+        const key = `${milestone ?? ""}|${lane}|${at}`;
+        const bucket = activity.get(key) ?? { milestone, lane, at, turns: 0, cost: 0, priced: 0 };
+        activity.set(key, bucket);
         bucket.turns += 1;
         if (cost !== null) { bucket.cost += cost; bucket.priced += 1; }
       }
     }
     totals.prompts = prompts.size;
     const buckets = [...activity.values()].sort((left, right) => right.at.localeCompare(left.at)).slice(0, ACTIVITY_LIMIT)
-      .sort((left, right) => left.at.localeCompare(right.at) || left.lane.localeCompare(right.lane));
+      .sort((left, right) => left.at.localeCompare(right.at) || (left.milestone ?? "").localeCompare(right.milestone ?? "") || left.lane.localeCompare(right.lane));
     const usage: BoardUsage = {
       workspaceId: query.workspaceId, observedAt: new Date().toISOString(), availability: records.length ? "available" : "none", complete: collected.complete, limited: collected.limited,
-      pricing: config.pricing, sessions: collected.sessions,
+      pricing: config.pricing, sessions: collected.sessions, current,
       totals: { ...totals, cost: totals.pricedTurns ? roundHalfEven(totals.cost, 2) : null, durationS: roundHalfEven(totals.durationS, 1) },
       models: [...models.values()].sort((left, right) => right.tokens - left.tokens).slice(0, 64).map(({ model: name, host, ...value }) => ({ model: name, host, ...finish(value) })),
       milestones: [...milestones].filter(([id]) => id === null || /^M\d{3,6}$/.test(id)).slice(0, 129).map(([id, value]) => ({ id, ...finish(value) })),
       unpriced: unpriced.slice(0, 32),
       tasks: spans(tasks),
-      plans: spans(plans, true),
+      plans: untagged(spans(plans, true)),
       phases: [...phases].sort(([left], [right]) => left.localeCompare(right, "en", { numeric: true })).slice(0, 256)
         .map(([id, { durationS, ...value }]) => ({ id, ...finish(value), durationS: roundHalfEven(durationS, 1) })),
-      activity: buckets.map(({ lane, at, turns, cost, priced }) => ({ lane, at, turns, cost: priced ? roundHalfEven(cost, 4) : null })),
+      activity: buckets.map(({ milestone, lane, at, turns, cost, priced }) => ({ milestone, lane, at, turns, cost: priced ? roundHalfEven(cost, 4) : null })),
       activityLimited: activity.size > ACTIVITY_LIMIT,
     };
     return BoardUsageSchema.parse(usage);

@@ -14,7 +14,7 @@ import { ledgerNotes, ledgerRow, PathLedgerView } from "../../client/path-ledger
 import { milestoneFacts, milestoneState, PathRoadmapView, roadmapNotes } from "../../client/path-roadmap-components";
 import { cycleTitle, latestCycles, panelSummary, PathReviewsView, recoveryTitle, reviewsNotes } from "../../client/path-reviews-components";
 import { defaultTask, PathTasksView, relatedTasks, TaskList, taskFacts, tasksNotes } from "../../client/path-tasks-components";
-import { buildScale, heatmapRows, laneGroups, longPole, PathTimelineView, peakParallel, timelineNotes } from "../../client/path-timeline-components";
+import { buildScale, heatmapRows, laneGroups, longPole, milestoneChoices, PathTimelineView, peakParallel, poleSpans, timelineNotes } from "../../client/path-timeline-components";
 import { ago, tint, toneColor } from "../../client/ui-kit";
 import type { BoardPath, PathReviewSet, PathTask, PathWaveReview } from "../../shared/path";
 import type { BoardUsage } from "../../shared/usage";
@@ -71,17 +71,17 @@ const state = (path: BoardPath | null = pathData()): BoardViewState => ({ worksp
 type Node = { type?: unknown; props?: Record<string, unknown> };
 const text = (node: unknown): string => typeof node === "string" || typeof node === "number" ? String(node) : Array.isArray(node) ? node.map(text).join("") : node && typeof node === "object" ? text((node as Node).props?.children) : "";
 const nodes = (node: unknown): Node[] => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === "object" ? [node as Node, ...nodes((node as Node).props?.children)] : [];
-const usageData = (overrides: Partial<BoardUsage> = {}): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 43,
+const usageData = (overrides: Partial<BoardUsage> = {}): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 43, current: "M001",
   totals: { turns: 1234, prompts: 1200, tokensIn: 12_300_000, tokensCached: 456_700_000, tokensOut: 2_100_000, cost: 123.45, pricedTurns: 1234, durationS: 20_000, timedTurns: 1233 },
   models: [{ model: "claude-sonnet-5-5", host: "claude", turns: 800, tokens: 300_000_000, cost: 50.25 }, { model: "example-model-1.0", host: "claude", turns: 40, tokens: 5_000_000, cost: null }],
   milestones: [{ id: "M001", turns: 1240, tokens: 1_060_000_000, cost: 124.6 }, { id: "M000", turns: 12, tokens: 2_000_000, cost: 1.5 }],
   unpriced: ["example-model-1.0"],
-  tasks: [{ id: "T001", turns: 300, tokens: 90_000_000, cost: 40.5, durationS: 3_600, first: "2026-10-07T09:00:05.000Z", last: "2026-10-07T13:20:00.000Z" }, { id: "T002", turns: 120, tokens: 30_000_000, cost: 12.25, durationS: 1_200, first: "2026-10-07T09:10:00.000Z", last: "2026-10-07T10:00:00.000Z" }],
+  tasks: [{ milestone: "M001", id: "T001", turns: 300, tokens: 90_000_000, cost: 40.5, durationS: 3_600, first: "2026-10-07T09:00:05.000Z", last: "2026-10-07T13:20:00.000Z" }, { milestone: "M001", id: "T002", turns: 120, tokens: 30_000_000, cost: 12.25, durationS: 1_200, first: "2026-10-07T09:10:00.000Z", last: "2026-10-07T10:00:00.000Z" }],
   plans: [], phases: [],
   activity: [
-    { lane: "orchestrator", at: "2026-10-07T08:50:00.000Z", turns: 4, cost: 0.5 },
-    { lane: "T001", at: "2026-10-07T09:00:00.000Z", turns: 10, cost: 1.25 }, { lane: "T002", at: "2026-10-07T09:10:00.000Z", turns: 6, cost: 0.75 }, { lane: "T001", at: "2026-10-07T09:10:00.000Z", turns: 12, cost: 1.5 },
-    { lane: "T001", at: "2026-10-07T13:20:00.000Z", turns: 2, cost: 0.25 }, { lane: "subagents", at: "2026-10-07T13:20:00.000Z", turns: 3, cost: null },
+    { milestone: "M001", lane: "orchestrator", at: "2026-10-07T08:50:00.000Z", turns: 4, cost: 0.5 },
+    { milestone: "M001", lane: "T001", at: "2026-10-07T09:00:00.000Z", turns: 10, cost: 1.25 }, { milestone: "M001", lane: "T002", at: "2026-10-07T09:10:00.000Z", turns: 6, cost: 0.75 }, { milestone: "M001", lane: "T001", at: "2026-10-07T09:10:00.000Z", turns: 12, cost: 1.5 },
+    { milestone: "M001", lane: "T001", at: "2026-10-07T13:20:00.000Z", turns: 2, cost: 0.25 }, { milestone: "M001", lane: "subagents", at: "2026-10-07T13:20:00.000Z", turns: 3, cost: null },
   ],
   activityLimited: false, ...overrides });
 const usageView = (usage: BoardUsage | null = usageData(), overrides: Partial<UsageViewState> = {}): UsageViewState => ({ ...createUsageState(), usage, ...overrides });
@@ -293,7 +293,7 @@ describe("GSD Path timeline", () => {
     const groups = laneGroups(pathData(), usageData().activity);
     expect(groups.map((group) => group.key)).toEqual(["orchestrator", "wave-1", "wave-2", "wave-3", "subagents"]);
     expect(groups[1].lanes.map((lane) => [lane.id, lane.buckets.length])).toEqual([["T001", 3], ["T002", 1]]);
-    expect(laneGroups(pathData(), [{ lane: "T090", at: "2026-10-07T09:00:00.000Z", turns: 1, cost: null }]).map((group) => group.title)).toContain("Tasks outside the current plan");
+    expect(laneGroups(pathData(), [{ milestone: "M001", lane: "T090", at: "2026-10-07T09:00:00.000Z", turns: 1, cost: null }]).map((group) => group.title)).toContain("Tasks outside the current plan");
   });
 
   it("widens a long history instead of squeezing it, so every stretch of work keeps its width", () => {
@@ -316,11 +316,91 @@ describe("GSD Path timeline", () => {
     expect(row).toMatchObject({ day: "Wed, Oct 7", turns: 37, cost: 4.25 });
     expect(row.hours[9]).toBe(28);
     expect(row.hours[13]).toBe(5);
-    expect(heatmapRows([{ lane: "T001", at: "2026-10-08T09:00:00.000Z", turns: 3, cost: null }])[0].cost).toBeNull();
+    expect(heatmapRows([{ milestone: "M001", lane: "T001", at: "2026-10-08T09:00:00.000Z", turns: 3, cost: null }])[0].cost).toBeNull();
+  });
+
+  describe("across milestones, whose task ids start over", () => {
+    const turn = (milestone: string | null, lane: string, at: string): BoardUsage["activity"][number] => ({ milestone, lane, at, turns: 2, cost: 1 });
+    const both = [turn("M000", "orchestrator", "2026-09-20T08:00:00.000Z"), turn("M000", "T001", "2026-09-20T09:00:00.000Z"), turn("M001", "T001", "2026-10-07T09:00:00.000Z"), turn("M001", "T002", "2026-10-07T09:10:00.000Z")];
+
+    it("gives each milestone its own lanes, and the plan's titles and status only to the current one", () => {
+      const groups = laneGroups(pathData(), both, "M001");
+      const titles = groups.map((group) => group.title);
+      expect(titles.slice(0, 3)).toEqual(["M000 · Orchestrator", "M000 · Tasks", "M001 · W1 · risk burn-down"]);
+      const earlier = groups.find((group) => group.title === "M000 · Tasks")!.lanes[0];
+      const present = groups.find((group) => group.title === "M001 · W1 · risk burn-down")!.lanes[0];
+      // The same task id, two lanes: neither takes the other's turns, and the old one borrows nothing from the plan.
+      expect([earlier.id, earlier.label, earlier.buckets.map((bucket) => bucket.at.slice(0, 10)), earlier.title, earlier.mark]).toEqual(["M000:T001", "T001", ["2026-09-20"], null, null]);
+      expect([present.id, present.label, present.buckets.map((bucket) => bucket.at.slice(0, 10)), present.title, present.mark?.label]).toEqual(["M001:T001", "T001", ["2026-10-07"], "Pin the runtime version", "Done"]);
+      expect(new Set(groups.flatMap((group) => group.lanes.map((lane) => lane.id))).size).toBe(groups.flatMap((group) => group.lanes).length);
+      expect(groups[0].lanes[0]).toMatchObject({ id: "M000:orchestrator", role: "orchestrator", label: "Orchestrator" });
+    });
+
+    it("draws an earlier milestone alone without the current plan, so a shared task id never takes its title", () => {
+      const groups = laneGroups(pathData(), both.filter((bucket) => bucket.milestone === "M000"), "M001");
+      expect(groups.map((group) => [group.key, group.title])).toEqual([["orchestrator", "Orchestrator"], ["tasks", "Tasks"]]);
+      expect(groups[1].lanes.map((lane) => [lane.id, lane.title, lane.mark])).toEqual([["T001", null, null]]);
+      // The current milestone keeps the plan's waves, including lanes that have no turn yet.
+      const current = laneGroups(pathData(), both.filter((bucket) => bucket.milestone === "M001"), "M001");
+      expect(current.map((group) => group.key)).toEqual(["wave-1", "wave-2", "wave-3"]);
+      expect(current[0].lanes.map((lane) => lane.title)).toEqual(["Pin the runtime version", null]);
+    });
+
+    it("treats turns that belong to no milestone as the current plan's when no milestone is current", () => {
+      const groups = laneGroups(pathData(), [turn(null, "T001", "2026-10-07T09:00:00.000Z")], null);
+      expect(groups.find((group) => group.key === "wave-1")?.lanes[0].buckets).toHaveLength(1);
+    });
+
+    it("counts the same task id in two milestones as two parallel agents, and names it with its milestone in the long pole", () => {
+      expect(peakParallel([turn("M000", "T001", "2026-10-07T09:00:00.000Z"), turn("M001", "T001", "2026-10-07T09:00:00.000Z")])).toEqual({ agents: 2, at: "2026-10-07T09:00:00.000Z" });
+      expect(peakParallel([turn("M001", "T001", "2026-10-07T09:00:00.000Z"), turn("M001", "T001", "2026-10-07T09:00:00.000Z")])?.agents).toBe(1);
+      const task = (milestone: string, id: string) => ({ milestone, id, turns: 1, tokens: 1, cost: 1, durationS: 1, first: "2026-10-07T09:00:00.000Z", last: "2026-10-07T10:00:00.000Z" });
+      expect(poleSpans([task("M001", "T001")]).map((span) => span.id)).toEqual(["T001"]);
+      expect(poleSpans([task("M000", "T001"), task("M001", "T001")]).map((span) => span.id)).toEqual(["M000 · T001", "M001 · T001"]);
+    });
+
+    it("offers all milestones and each one that can have turns, with the current one asked for as current", () => {
+      expect(milestoneChoices(pathData())).toEqual([{ value: "all", label: "All milestones" }, { value: "M000", label: "M000" }, { value: "current", label: "M001 · current" }]);
+      // A pending milestone has no turns to place, and a single milestone has nothing to choose between.
+      const alone = pathData();
+      alone.roadmap = { ...alone.roadmap, milestones: alone.roadmap.milestones.filter((milestone) => milestone.id === "M001") };
+      expect(milestoneChoices(alone)).toBeNull();
+      expect(milestoneChoices(pathData({ roadmap: { availability: "absent", counts: pathData().roadmap.counts, milestones: [] } }))).toBeNull();
+    });
+
+    it("shows the choice above the chart, and reports the one picked", () => {
+      const onScope = vi.fn();
+      const tree = expand(PathTimelineView({ state: state(pathData()), usage: usageView(usageData({ activity: both })), scope: "all", onScope, theme, onRefresh: vi.fn() }));
+      const content = text(tree);
+      for (const expected of ["All milestones", "M000", "M001 · current", "M000 · Orchestrator", "M000 · Tasks", "M001 · W1 · risk burn-down"]) expect(content).toContain(expected);
+      expect(label(tree, "All milestones")?.props?.accessibilityState).toMatchObject({ selected: true });
+      (label(tree, "M000")?.props?.onPress as () => void)();
+      expect(onScope).toHaveBeenLastCalledWith("M000");
+      (label(tree, "M001 · current")?.props?.onPress as () => void)();
+      expect(onScope).toHaveBeenLastCalledWith("current");
+    });
+
+    it("offers no choice when the roadmap lists one milestone, and says how turns are placed when it lists several", () => {
+      const alone = pathData();
+      alone.roadmap = { ...alone.roadmap, milestones: alone.roadmap.milestones.filter((milestone) => milestone.id === "M001") };
+      expect(text(expand(PathTimelineView({ state: state(alone), usage: usageView(), scope: "current", onScope: vi.fn(), theme, onRefresh: vi.fn() })))).not.toContain("All milestones");
+      expect(timelineNotes()).toHaveLength(3);
+      const notes = timelineNotes({ milestones: true, earlier: true });
+      expect(notes).toHaveLength(5);
+      expect(notes[3]).toContain("A day on which one milestone shipped and the next began counts entirely with the one that shipped");
+      expect(notes[4]).toContain("without titles, status or waves");
+    });
   });
 
   it("explains a timeline with nothing to draw and the lane rules", () => {
-    expect(text(timelineView(pathData(), usageView(usageData({ activity: [] }))))).toContain("No host turn in this workspace has a timestamp yet.");
+    // Turns the board cannot place on the clock are not about any milestone, whichever is asked for.
+    const unplaced = (scope: "all" | "current", path = pathData()) => text(expand(PathTimelineView({ state: state(path), usage: usageView(usageData({ activity: [] })), scope, onScope: vi.fn(), theme, onRefresh: vi.fn() })));
+    expect(unplaced("all")).toContain("No host turn in this workspace has a timestamp yet.");
+    // With several milestones, an empty one says why: turns are placed by ship date.
+    expect(unplaced("current")).toContain("No host turn is placed in this milestone yet. Turns are placed by ship date");
+    const alone = pathData();
+    alone.roadmap = { ...alone.roadmap, milestones: alone.roadmap.milestones.filter((milestone) => milestone.id === "M001") };
+    expect(unplaced("current", alone)).toContain("No host turn in this workspace has a timestamp yet.");
     expect(text(timelineView(pathData(), usageView(null)))).toContain("Reading host session logs…");
     expect(text(timelineView(pathData(), usageView(usageData({ activityLimited: true }))))).toContain("More activity is recorded than the observer carries; the oldest is left out.");
     expect(timelineNotes()[0]).toContain("Each block is ten minutes of host turns");

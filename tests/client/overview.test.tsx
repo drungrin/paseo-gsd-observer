@@ -512,7 +512,7 @@ describe("Overview withheld and unread evidence", () => {
 
 describe("Overview usage", () => {
   const usage = (overrides: Partial<BoardUsage> = {}) => ({ ...createUsageState(), usage: {
-    workspaceId: "selected", observedAt: "2026-09-25T01:34:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 3,
+    workspaceId: "selected", observedAt: "2026-09-25T01:34:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 3, current: null,
     totals: { turns: 40, prompts: 20, tokensIn: 1_000, tokensCached: 9_000, tokensOut: 500, cost: 10, pricedTurns: 40, durationS: 600, timedTurns: 40 }, models: [], milestones: [], unpriced: [], tasks: [],
     plans: [{ id: "59.3-23", turns: 5, tokens: 500, cost: 2, durationS: 60, first: null, last: null }, { id: "12-1", turns: 9, tokens: 900, cost: 5, durationS: 60, first: null, last: null }],
     phases: [{ id: "59.3", turns: 10, tokens: 1_000, cost: 3, durationS: 120 }, { id: "12", turns: 12, tokens: 1_200, cost: 5, durationS: 90 }],

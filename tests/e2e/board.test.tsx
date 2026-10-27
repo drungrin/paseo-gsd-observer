@@ -18,11 +18,12 @@ import { createBoardService } from "../../index.server";
 import { boardRpc } from "../../shared/board-rpc";
 import { fixtureFiles } from "../fixtures/gsd-fixtures";
 import { forkFiles, forkReviewFiles, shippedFiles, upstreamFiles, upstreamReviewFiles } from "../fixtures/path-fixtures";
-import { claudeTranscript, codexRollout } from "../fixtures/session-fixtures";
+import { claudeTranscript, codexRollout, codexWorker } from "../fixtures/session-fixtures";
 import { createUsageIndex } from "../../server/usage-index";
-import { ledgerRpc, usageRpc } from "../../shared/usage";
-import { createUsageController } from "../../client/usage-controller";
+import { ledgerRpc, usageRpc, type UsageScope } from "../../shared/usage";
+import { createUsageController, type UsageViewState } from "../../client/usage-controller";
 import { PathRoadmapView } from "../../client/path-roadmap-components";
+import { PathTimelineView } from "../../client/path-timeline-components";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FakeHost } from "../helpers/fake-host";
@@ -85,7 +86,8 @@ describe("board tracer", () => {
     }
   });
 
-  it("serves host usage split at the roadmap's ship dates, and the ledger on demand", async () => {
+  /** A shipped M000 and a current M001 over real session files: Claude turns before M000's ship date, Codex turns after it. */
+  const usageScenario = async () => {
     const workspace = await FixtureWorkspace.create(shippedFiles);
     const sessions = join(workspace.root, "..", `${workspace.root.split("/").at(-1)}-sessions`);
     const projects = join(sessions, "claude", "projects", workspace.root.replace(/[^A-Za-z0-9]/g, "-"));
@@ -102,7 +104,14 @@ describe("board tracer", () => {
     host.handle(ledgerRpc, (input) => service.ledger(input as never));
     const controller = createBoardController({ workspaceId: "selected", callBoardRpc: (input) => host.invoke(boardRpc, input, "selected") });
     await controller.dispatch("refresh");
-    const usage = createUsageController({ workspaceId: "selected", callUsageRpc: (input) => host.invoke(usageRpc, input, "selected"), callLedgerRpc: (input) => host.invoke(ledgerRpc, input, "selected") });
+    const usageFor = (milestone?: UsageScope) => createUsageController({ workspaceId: "selected", milestone, callUsageRpc: (input) => host.invoke(usageRpc, input, "selected"), callLedgerRpc: (input) => host.invoke(ledgerRpc, input, "selected") });
+    const close = async () => { controller.dispose(); await service.close(); await workspace.cleanup(); await rm(sessions, { recursive: true, force: true }); };
+    return { controller, usageFor, close, root: workspace.root, sessions };
+  };
+
+  it("serves host usage split at the roadmap's ship dates, and the ledger on demand", async () => {
+    const { controller, usageFor, close } = await usageScenario();
+    const usage = usageFor();
     await usage.load();
     // Claude turns on 2026-09-01 predate M000's ship date (2026-09-05); Codex turns on 2026-09-10 go to the current M001.
     expect(usage.getState().usage?.milestones).toEqual([{ id: "M000", turns: 2, tokens: 432, cost: null }, { id: "M001", turns: 2, tokens: 3150, cost: 0.28 }]);
@@ -112,10 +121,37 @@ describe("board tracer", () => {
     await usage.loadLedger();
     expect(usage.getState().ledger).toMatchObject({ loaded: true, total: 4 });
     usage.dispose();
-    controller.dispose();
-    await service.close();
-    await workspace.cleanup();
-    await rm(sessions, { recursive: true, force: true });
+    await close();
+  });
+
+  it("limits the Timeline to one milestone end to end, so a task id of an earlier one never reaches the current lanes", async () => {
+    const { controller, usageFor, close, root, sessions } = await usageScenario();
+    // The same task, T001, worked in M000 (2026-09-02, before its ship date) and again in M001 (2026-09-10).
+    await writeFile(join(sessions, "codex", "t001-m001.jsonl"), codexWorker(root, "T001"), "utf8");
+    await writeFile(join(sessions, "codex", "t001-m000.jsonl"), codexWorker(root, "T001").replaceAll("2026-09-10", "2026-09-02"), "utf8");
+    const read = async (milestone?: UsageScope) => { const usage = usageFor(milestone); await usage.load(); const state = usage.getState(); usage.dispose(); return state; };
+    // Claude turns of 2026-09-01 are M000's; Codex turns of 2026-09-10 are M001's, the current milestone.
+    const days = (state: UsageViewState) => [...new Set(state.usage?.activity.map((bucket) => `${bucket.milestone} ${bucket.at.slice(0, 10)}`))];
+    expect(days(await read())).toEqual(["M000 2026-09-01", "M000 2026-09-02", "M001 2026-09-10"]);
+    const current = await read("current");
+    expect(days(current)).toEqual(["M001 2026-09-10"]);
+    expect(current.usage?.current).toBe("M001");
+    expect(days(await read("M000"))).toEqual(["M000 2026-09-01", "M000 2026-09-02"]);
+    const all = await read("all");
+    expect(days(all)).toEqual(["M000 2026-09-01", "M000 2026-09-02", "M001 2026-09-10"]);
+    expect(all.usage?.tasks.map((task) => [task.milestone, task.id, task.turns])).toEqual([["M000", "T001", 2], ["M001", "T001", 2]]);
+    // The chart of each choice, with the selector the roadmap's two milestones allow.
+    const chart = (state: UsageViewState, scope: UsageScope) => text(expand(PathTimelineView({ state: controller.getState(), usage: state, scope, onScope: () => undefined, onRefresh: () => undefined, theme })));
+    const everything = chart(all, "all");
+    for (const expected of ["All milestones", "M000", "M001 · current", "M000 · Orchestrator", "M001 · Orchestrator"]) expect(everything).toContain(expected);
+    // T001 is one lane per milestone. The current plan's T001 is done, with M001's two turns only; M000's is a bare lane with its own two.
+    const lane = (state: UsageViewState, scope: UsageScope) => nodes(expand(PathTimelineView({ state: controller.getState(), usage: state, scope, onScope: () => undefined, onRefresh: () => undefined, theme }))).map((node) => String(node.props?.accessibilityLabel ?? "")).filter((name) => name.startsWith("T001"));
+    expect(lane(current, "current")).toEqual([expect.stringMatching(/^T001, Done: 2 turns/)]);
+    expect(lane(await read("M000"), "M000")).toEqual([expect.stringMatching(/^T001: 2 turns/)]);
+    expect(lane(all, "all").sort()).toEqual([expect.stringMatching(/^T001, Done: 2 turns/), expect.stringMatching(/^T001: 2 turns/)]);
+    expect(chart(await read("M000"), "M000")).not.toContain("M000 · ");
+    expect(chart(current, "current")).not.toContain("M000 · ");
+    await close();
   });
 
   it("reads a real selected workspace only after the refresh intent", async () => {

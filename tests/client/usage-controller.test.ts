@@ -3,7 +3,7 @@ import { createUsageController } from "../../client/usage-controller";
 import { duration, money, tokens, usageFigures } from "../../client/usage-format";
 import type { BoardUsage, LedgerPage } from "../../shared/usage";
 
-const usage = (complete: boolean, turns = 1): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete, limited: false, pricing: "configured", sessions: 1,
+const usage = (complete: boolean, turns = 1): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete, limited: false, pricing: "configured", sessions: 1, current: null,
   totals: { turns, prompts: turns, tokensIn: 10, tokensCached: 0, tokensOut: 1, cost: 0.01, pricedTurns: turns, durationS: 3, timedTurns: turns }, models: [], milestones: [], unpriced: [], tasks: [], plans: [], phases: [], activity: [], activityLimited: false });
 const page = (offset: number, count: number, total: number): LedgerPage => ({ workspaceId: "selected", availability: "available", complete: true, total, offset,
   records: Array.from({ length: count }, (_, index) => ({ at: null, agent: "claude", host: "claude", model: null, tokensIn: offset + index, tokensCached: 0, tokensOut: 0, durationS: null, cost: null })) });
@@ -11,6 +11,20 @@ const page = (offset: number, count: number, total: number): LedgerPage => ({ wo
 afterEach(() => { vi.useRealTimers(); });
 
 describe("usage controller", () => {
+  it("asks for the milestone scope it was made for on every read, and for nothing extra without one", async () => {
+    const callUsageRpc = vi.fn().mockResolvedValue(usage(false));
+    const scoped = createUsageController({ workspaceId: "selected", milestone: "M001", callUsageRpc, callLedgerRpc: vi.fn(), retryMs: 1, maxRetries: 1 });
+    await scoped.load();
+    await vi.waitFor(() => expect(callUsageRpc).toHaveBeenCalledTimes(2));
+    // The retry of a partial read keeps the scope.
+    expect(callUsageRpc.mock.calls).toEqual([[{ workspaceId: "selected", milestone: "M001" }], [{ workspaceId: "selected", milestone: "M001" }]]);
+    scoped.dispose();
+    const plain = createUsageController({ workspaceId: "selected", callUsageRpc: callUsageRpc.mockClear().mockResolvedValue(usage(true)), callLedgerRpc: vi.fn() });
+    await plain.load();
+    expect(callUsageRpc.mock.calls).toEqual([[{ workspaceId: "selected" }]]);
+    plain.dispose();
+  });
+
   it("reads usage again after the files change, at most once an interval, and never misses the last change", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);

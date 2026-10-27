@@ -53,7 +53,8 @@ export function buildScale(times: readonly number[], minWidth: number, gapMs = G
 
 /** What a lane's work recorded: a task's status, a plan's files. `tone` colors its dot and its blocks. */
 export type LaneMark = { label: string; tone: "done" | "progress" | "danger" | "idle" };
-export type Lane = { id: string; label: string; title: string | null; mark: LaneMark | null; buckets: UsageActivity[] };
+/** `id` is unique among the lanes drawn; `role` names the two lanes that belong to no task, whatever their id. */
+export type Lane = { id: string; label: string; title: string | null; mark: LaneMark | null; buckets: UsageActivity[]; role?: "orchestrator" | "subagents" };
 /** `band`: the group is one unit of work (a wave, a phase), drawn as a band from its lanes' first turn to their last. */
 export type LaneGroup = { key: string; title: string; current: boolean; band: boolean; lanes: Lane[] };
 
@@ -64,10 +65,10 @@ export function bucketsByLane(activity: readonly UsageActivity[]): Map<string, U
   return byLane;
 }
 
-/** The most task lanes at work in one bucket, and when. */
+/** The most task lanes at work in one bucket, and when; the same task id in two milestones is two lanes. */
 export function peakParallel(activity: readonly UsageActivity[]): { agents: number; at: string } | null {
   const lanes = new Map<string, Set<string>>();
-  for (const bucket of activity) if (bucket.lane !== "orchestrator" && bucket.lane !== "subagents") lanes.set(bucket.at, (lanes.get(bucket.at) ?? new Set()).add(bucket.lane));
+  for (const bucket of activity) if (bucket.lane !== "orchestrator" && bucket.lane !== "subagents") lanes.set(bucket.at, (lanes.get(bucket.at) ?? new Set()).add(`${bucket.milestone ?? ""}|${bucket.lane}`));
   let peak: { agents: number; at: string } | null = null;
   for (const [at, set] of lanes) if (!peak || set.size > peak.agents) peak = { agents: set.size, at };
   return peak;
@@ -131,7 +132,7 @@ export function Heartbeat({ activity, theme, hours = 24, height = 34 }: ThemePro
 /** A mark's dot: done in the success color, in progress in the bright foreground, failed or blocked in danger, the rest faint. */
 export const markColor = (theme: ThemeProps["theme"], mark: LaneMark) => mark.tone === "done" ? toneColor(theme, "success") : mark.tone === "progress" ? theme.colors.foreground
   : mark.tone === "danger" ? toneColor(theme, "danger") : tint(theme, theme.colors.foregroundMuted, 0.35);
-const laneColor = (theme: ThemeProps["theme"], lane: Lane) => lane.id === "orchestrator" ? theme.colors.foreground : lane.id === "subagents" ? toneColor(theme, "warning")
+const laneColor = (theme: ThemeProps["theme"], lane: Lane) => (lane.role ?? lane.id) === "orchestrator" ? theme.colors.foreground : (lane.role ?? lane.id) === "subagents" ? toneColor(theme, "warning")
   : lane.mark?.tone === "danger" ? toneColor(theme, "danger") : toneColor(theme, "accent");
 
 function Axis({ scale, theme }: ThemeProps & { scale: Scale }) {

@@ -192,7 +192,7 @@ export function Disclosure({ title, notes, theme }: ThemeProps & { title: string
 
 /** A segmented choice between a few options. */
 export function Toggle<V extends string>({ label, options, value, onChange, theme }: ThemeProps & { label: string; options: readonly { value: V; label: string }[]; value: V; onChange(value: V): void }) {
-  return <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", padding: 3, gap: 2, borderRadius: 10, backgroundColor: surface(theme, 2), alignSelf: "flex-start" }}>
+  return <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", padding: 3, gap: 2, borderRadius: 10, backgroundColor: surface(theme, 2), alignSelf: "flex-start" }}>
     {options.map((option) => {
       const selected = option.value === value;
       return <Pressable key={option.value} accessibilityRole="radio" accessibilityLabel={option.label} accessibilityState={{ selected, checked: selected }} {...(Platform.OS === "web" ? { "aria-checked": selected } : {})} onPress={() => onChange(option.value)} style={{ minHeight: 30, justifyContent: "center", paddingHorizontal: 12, borderRadius: 8, backgroundColor: selected ? theme.colors.surface0 : "transparent" }}>

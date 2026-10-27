@@ -31,13 +31,13 @@ const overview = (): BoardOverview => ({
   plans: { availability: "available", observedPlans: 3, observedSummaries: 1, limited: false, phases: [phase("60", [plan("60-1", { summaryObserved: true }), plan("60-2")]), phase("61", [plan("61-1")], true)] },
   roadmap: { availability: "available", completedPhases: 1, totalPhases: 2, percent: 50, phases: [{ id: "60", title: "Title 60", completed: true, current: false, completedPlans: 2, totalPlans: 2, percent: 100 }, { id: "61", title: "Title 61", completed: false, current: true, completedPlans: 0, totalPlans: 1, percent: 0 }] },
 } as unknown as BoardOverview);
-const bucket = (lane: string, at: string, turns = 1, cost: number | null = 0.5): UsageActivity => ({ lane, at, turns, cost });
+const bucket = (lane: string, at: string, turns = 1, cost: number | null = 0.5): UsageActivity => ({ milestone: null, lane, at, turns, cost });
 const activity = [
   bucket("orchestrator", "2026-10-15T09:00:00.000Z", 4), bucket("60", "2026-10-15T09:10:00.000Z"), bucket("60-1", "2026-10-15T09:20:00.000Z", 3),
   bucket("60-2", "2026-10-15T09:20:00.000Z", 2), bucket("60-9", "2026-10-15T09:30:00.000Z"), bucket("12", "2026-08-01T10:00:00.000Z", 2, null),
   bucket("12-3", "2026-08-01T10:00:00.000Z", 1, 1), bucket("subagents", "2026-10-15T09:40:00.000Z"),
 ];
-const usageData = (overrides: Partial<BoardUsage> = {}): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 4,
+const usageData = (overrides: Partial<BoardUsage> = {}): BoardUsage => ({ workspaceId: "selected", observedAt: "2026-10-23T00:00:00.000Z", availability: "available", complete: true, limited: false, pricing: "configured", sessions: 4, current: null,
   totals: { turns: 15, prompts: 9, tokensIn: 1000, tokensCached: 9000, tokensOut: 200, cost: 4.5, pricedTurns: 13, durationS: 300, timedTurns: 15 }, models: [], milestones: [], unpriced: [], tasks: [],
   plans: [{ id: "60-1", turns: 3, tokens: 900, cost: 1.5, durationS: 60, first: "2026-10-15T09:20:00.000Z", last: "2026-10-15T09:25:00.000Z" }, { id: "60-2", turns: 2, tokens: 400, cost: 1, durationS: 30, first: "2026-10-15T09:20:00.000Z", last: "2026-10-15T09:29:00.000Z" }],
   phases: [{ id: "12", turns: 3, tokens: 300, cost: 1, durationS: 10 }, { id: "60", turns: 7, tokens: 1500, cost: 3, durationS: 100 }],
@@ -61,7 +61,7 @@ describe("GSD Core timeline lanes", () => {
       ["60", "Agents", null, 1], ["60-1", "60-1", "Summary written", 1], ["60-2", "60-2", "Plan file only", 1], ["60-9", "60-9", null, 1],
     ]);
     // Phases outside the milestone are one lane, their buckets added up per ten minutes: turns summed, costs summed where any had one.
-    expect(groups[2].lanes).toEqual([{ id: "earlier", label: "Earlier phases", title: "Phase 12", mark: null, buckets: [{ lane: "earlier", at: "2026-08-01T10:00:00.000Z", turns: 3, cost: 1 }] }]);
+    expect(groups[2].lanes).toEqual([{ id: "earlier", label: "Earlier phases", title: "Phase 12", mark: null, buckets: [{ milestone: null, lane: "earlier", at: "2026-08-01T10:00:00.000Z", turns: 3, cost: 1 }] }]);
   });
 
   it("folds the milestone's other phases into one lane each, marked as the roadmap records them", () => {

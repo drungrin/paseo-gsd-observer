@@ -19,7 +19,7 @@ import { PathTasksView } from "./path-tasks-components.js";
 import { PathTimelineView } from "./path-timeline-components.js";
 import { CoreTimelineView } from "./core-timeline-components.js";
 import { boardRpc, type BoardRequest, type BoardResponse } from "../shared/board-rpc.js";
-import { ledgerRpc, usageRpc } from "../shared/usage.js";
+import { ledgerRpc, usageRpc, type UsageScope } from "../shared/usage.js";
 import { createUsageController } from "./usage-controller.js";
 import { PathLedgerView } from "./path-ledger-components.js";
 import { PathRoadmapView } from "./path-roadmap-components.js";
@@ -100,6 +100,12 @@ export function BoardPanel({ workspaceId, theme, layout, initialTab = "overview"
   const callLedgerRpc = useRpc(ledgerRpc);
   const usageController = useMemo(() => createUsageController({ workspaceId, callUsageRpc, callLedgerRpc }), [workspaceId, callUsageRpc, callLedgerRpc]);
   const usage = useSyncExternalStore(usageController.subscribe, usageController.getState, usageController.getState);
+  // The GSD Path Timeline reads its own scope of the usage, apart from the figures the other tabs share: the milestone chosen there
+  // limits its chart, and a choice made for one workspace never carries to another.
+  const [timelineChoice, setTimelineChoice] = useState<{ workspaceId: string; scope: UsageScope }>({ workspaceId, scope: "current" });
+  const timelineScope = timelineChoice.workspaceId === workspaceId ? timelineChoice.scope : "current";
+  const timelineController = useMemo(() => createUsageController({ workspaceId, milestone: timelineScope, callUsageRpc, callLedgerRpc }), [workspaceId, timelineScope, callUsageRpc, callLedgerRpc]);
+  const timelineUsage = useSyncExternalStore(timelineController.subscribe, timelineController.getState, timelineController.getState);
   // Paseo's live state for the workspace, beside the recorded pipeline state the board reads from the files.
   const agent = useWorkspace(workspaceId, (workspace) => ({ status: workspace.status, since: workspace.statusEnteredAt }));
   const [tabSelection, setTabSelection] = useState<{ workspaceId: string; tab: BoardTab }>({ workspaceId, tab: initialTab });
@@ -117,17 +123,22 @@ export function BoardPanel({ workspaceId, theme, layout, initialTab = "overview"
   const compact = layout.compact || panelWidth !== null && panelWidth < 760;
   // Usage is read for GSD workspaces, apart from the snapshot; the ledger only when its tab asks for it.
   const gsd = flavor === "gsd-path" || flavor === "gsd-core";
-  const onRefresh = () => { void controller.dispatch("refresh"); if (gsd) void usageController.load(); };
+  const onRefresh = () => { void controller.dispatch("refresh"); if (gsd) void usageController.load(); if (timelineOpen) void timelineController.load(); };
   const onRefreshLedger = () => { onRefresh(); if (usage.ledger.loaded) void usageController.loadLedger(false); };
   const navigate = (tab: BoardTab) => {
     setTabSelection({ workspaceId, tab });
     setOpened((previous) => previous.workspaceId === workspaceId ? previous.tabs.includes(tab) ? previous : { workspaceId, tabs: [...previous.tabs, tab] } : { workspaceId, tabs: [tab] });
   };
   const built = new Set([...(opened.workspaceId === workspaceId ? opened.tabs : []), activeTab]);
+  // Its usage is read once the tab has been opened, not before.
+  const timelineOpen = flavor === "gsd-path" && built.has("timeline");
   useEffect(() => { controller.start(); void controller.dispatch("snapshot"); return () => controller.dispose(); }, [controller]);
   useEffect(() => () => usageController.dispose(), [usageController]);
   useEffect(() => { if (gsd) void usageController.load(); }, [gsd, usageController]);
   useEffect(() => { if (gsd && state.changes) void usageController.loadIfOlderThan(USAGE_FOLLOW_MS); }, [gsd, state.changes, usageController]);
+  useEffect(() => () => timelineController.dispose(), [timelineController]);
+  useEffect(() => { if (timelineOpen) void timelineController.load(); }, [timelineOpen, timelineController]);
+  useEffect(() => { if (timelineOpen && state.changes) void timelineController.loadIfOlderThan(USAGE_FOLLOW_MS); }, [timelineOpen, state.changes, timelineController]);
   useEffect(() => { setShowTable(false); }, [workspaceId]);
   const view = { state, theme: theme as BoardTheme, compact, onRefresh };
   const panels: Record<BoardTab, () => ReactNode> = {
@@ -142,7 +153,7 @@ export function BoardPanel({ workspaceId, theme, layout, initialTab = "overview"
     debug: () => <DebugView {...view} />,
     roadmap: () => <PathRoadmapView {...view} usage={usage} />,
     tasks: () => <PathTasksView {...view} usage={usage} />,
-    timeline: () => flavor === "gsd-core" ? <CoreTimelineView {...view} usage={usage} /> : <PathTimelineView {...view} usage={usage} />,
+    timeline: () => flavor === "gsd-core" ? <CoreTimelineView {...view} usage={usage} /> : <PathTimelineView {...view} usage={timelineUsage} scope={timelineScope} onScope={(scope) => setTimelineChoice({ workspaceId, scope })} />,
     reviews: () => <PathReviewsView {...view} />,
     questions: () => <PathQuestionsView {...view} />,
     ledger: () => <PathLedgerView {...view} usage={usage} onRefresh={onRefreshLedger} onLoadLedger={(more) => { void usageController.loadLedger(more); }} />,
