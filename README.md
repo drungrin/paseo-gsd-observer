@@ -66,7 +66,7 @@ The board is an observer, not a control surface. It contains no terminal, agent,
 
 ## Requirements
 
-- Paseo plugin support compatible with the manifest range: `>=0.9.0`.
+- Paseo plugin support compatible with the manifest range: `>=0.11.0`.
 - `npm` on the Paseo daemon host's path for npm and Git installs. A local checkout also needs its dependencies installed with `npm ci`.
 - An open, selected workspace containing GSD Core planning artifacts or a GSD Path project.
 

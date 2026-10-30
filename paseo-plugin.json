@@ -1,7 +1,22 @@
 {
   "id": "paseo-gsd-observer",
+  "name": "GSD Observer",
+  "description": "Shows a GSD project's planning state and agent usage as a read-only board.",
+  "media": [
+    "docs/screenshots/overview.png",
+    "docs/screenshots/plans.png",
+    "docs/screenshots/timeline.png",
+    "docs/screenshots/context.png",
+    "docs/screenshots/validation.png",
+    "docs/screenshots/verification.png",
+    "docs/screenshots/uat.png",
+    "docs/screenshots/todos.png",
+    "docs/screenshots/parking-lot.png",
+    "docs/screenshots/debug.png",
+    "docs/screenshots/ledger.png"
+  ],
   "requirements": {
-    "paseo": ">=0.9.0"
+    "paseo": ">=0.11.0"
   },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
 }

@@ -1,6 +1,6 @@
 {
   "name": "@drungrin/paseo-gsd-observer",
-  "description": "A read-only Paseo plugin for understanding the persisted state of a GSD project.",
+  "description": "Shows a GSD project's planning state and agent usage as a read-only board.",
   "private": true,
   "type": "module",
   "version": "1.1.0",
@@ -15,7 +15,19 @@
     "shared",
     "index.client.tsx",
     "index.server.ts",
-    "paseo-plugin.json"
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "docs/screenshots/overview.png",
+    "docs/screenshots/plans.png",
+    "docs/screenshots/timeline.png",
+    "docs/screenshots/context.png",
+    "docs/screenshots/validation.png",
+    "docs/screenshots/verification.png",
+    "docs/screenshots/uat.png",
+    "docs/screenshots/todos.png",
+    "docs/screenshots/parking-lot.png",
+    "docs/screenshots/debug.png",
+    "docs/screenshots/ledger.png"
   ],
   "publishConfig": {
     "access": "public"

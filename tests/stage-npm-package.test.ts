@@ -62,12 +62,15 @@ describe("npm package", () => {
     expect(stagedPackage.files).toContain("npm-shrinkwrap.json");
   });
 
-  it("stages only the plugin source, never tests, docs or local state", async () => {
+  it("stages only the plugin source and its listing, never tests, other docs or local state", async () => {
     const staged = join(await emptyDirectory(), "package");
     await stageNpmPackage(repository, staged);
     const top = (await readdir(staged)).sort();
-    expect(top).toEqual(["LICENSE", "README.md", "client", "index.client.tsx", "index.server.ts", "npm-shrinkwrap.json", "package.json", "paseo-plugin.json", "server", "shared"]);
+    expect(top).toEqual(["LICENSE", "OVERVIEW.md", "README.md", "client", "docs", "index.client.tsx", "index.server.ts", "npm-shrinkwrap.json", "package.json", "paseo-plugin.json", "server", "shared"]);
     expect((await readdir(staged, { recursive: true })).filter((path) => /\.test\./.test(path))).toEqual([]);
+    const manifest = await readJson(join(repository, "paseo-plugin.json"));
+    const screenshots = (await readdir(join(staged, "docs", "screenshots"))).map((name) => `docs/screenshots/${name}`);
+    expect(screenshots.sort()).toEqual([...(manifest.media as string[])].sort());
   });
 
   it("refuses a staging directory that is not empty or sits inside the source", async () => {
