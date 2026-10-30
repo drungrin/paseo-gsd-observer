@@ -35,6 +35,8 @@ export async function stageNpmPackage(sourceDirectory: string, destinationDirect
   await Promise.all(staged.map((path) => cp(join(source, path), join(destination, path), { recursive: true })));
 
   delete packageJson.private;
+  // npm packs a shrinkwrap only when the `files` allowlist names it.
+  packageJson.files = [...(files as string[]), "npm-shrinkwrap.json"];
   delete manifest.build;
   await writeJson(join(destination, "package.json"), packageJson);
   await writeJson(join(destination, "paseo-plugin.json"), manifest);

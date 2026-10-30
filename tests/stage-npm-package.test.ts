@@ -59,6 +59,7 @@ describe("npm package", () => {
     expect(stagedManifest.build).toBeUndefined();
     expect(stagedManifest.id).toBe(manifest.id);
     expect(await readFile(join(staged, "npm-shrinkwrap.json"), "utf8")).toBe(await readFile(join(repository, "package-lock.json"), "utf8"));
+    expect(stagedPackage.files).toContain("npm-shrinkwrap.json");
   });
 
   it("stages only the plugin source, never tests, docs or local state", async () => {
