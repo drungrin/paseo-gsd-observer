@@ -22,6 +22,8 @@ All file access happens in the daemon. The plugin reads a fixed allowlist of pla
 
 For host usage, it reads Claude Code session logs under `~/.claude/projects` and Codex session logs under `~/.codex/sessions`, Orca's Codex homes and any session folders the GSD Path daemon's configuration names. Only logs whose recorded working directory is inside the workspace are read in full. From them it keeps numbers, model names, timestamps and the GSD command, role, plan or task each session works on. Prompt and response text, tool output and paths stay in the daemon.
 
+To split usage between milestones, it runs one read-only `git log` in a GSD Path workspace and keeps only the times of the commits that added each shipped milestone's archive manifest; without Git, the ship date is used.
+
 The client receives labels, counts, usage figures and warnings, not raw file contents, absolute paths, prompts or secrets. The plugin makes no network requests, writes nothing, and has no terminal, agent, lifecycle or merge action.
 
 ## Limitations

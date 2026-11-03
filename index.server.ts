@@ -5,6 +5,7 @@ import { buildBoardSnapshot } from "./server/board-snapshot.js";
 import { createSnapshotObserver, type SnapshotBuilder, type SnapshotObserver, type SnapshotWatcher, type WatcherOptions } from "./server/snapshot-observer.js";
 import { resolveWorkspaceRoot } from "./server/workspace-root.js";
 import { createUsageIndex, type UsageIndex } from "./server/usage-index.js";
+import { createShipTimes, type ShipTimes } from "./server/ship-times.js";
 import { BoardSnapshotSchema, boardRpc, type BoardRequest, type BoardResponse, type BoardSnapshot } from "./shared/board-rpc.js";
 import { ledgerRpc, usageRpc, type BoardUsage, type LedgerPage, type UsageScope } from "./shared/usage.js";
 
@@ -28,10 +29,11 @@ export type BoardServiceOptions = {
   watcherFactory?: (paths: readonly string[], options: WatcherOptions) => SnapshotWatcher;
   clock?: () => Date;
   usageIndex?: UsageIndex;
+  shipTimes?: ShipTimes;
 };
 const emptySnapshot = (workspaceId: string, warning: BoardSnapshot["warnings"][number] = "absent"): BoardSnapshot => ({ workspaceId, observedAt: null, freshness: "refresh-failed", availability: "unavailable", revision: 0, warnings: [warning], limited: false });
 
-export function createBoardService({ resolveWorkspace, readInventory = (directory) => readAllowedInventory(directory), buildSnapshot = buildBoardSnapshot, watcherFactory = (paths, options) => chokidar.watch([...paths], options) as unknown as SnapshotWatcher, clock = () => new Date(), usageIndex = createUsageIndex() }: BoardServiceOptions): BoardService {
+export function createBoardService({ resolveWorkspace, readInventory = (directory) => readAllowedInventory(directory), buildSnapshot = buildBoardSnapshot, watcherFactory = (paths, options) => chokidar.watch([...paths], options) as unknown as SnapshotWatcher, clock = () => new Date(), usageIndex = createUsageIndex(), shipTimes = createShipTimes() }: BoardServiceOptions): BoardService {
   const observations = new Map<string, Observation>();
   const ids = new Map<string, string>();
   let closed = false;
@@ -60,7 +62,8 @@ export function createBoardService({ resolveWorkspace, readInventory = (director
     return { entry };
   };
   /**
-   * The workspace's roots for host usage, and how its roadmap splits it: the observed snapshot's ship dates and current milestone.
+   * The workspace's roots for host usage, and how its roadmap splits it: the observed snapshot's ship dates, the ship commits'
+   * times and the current milestone.
    * Sessions record the directory they ran in, which may be the textual path rather than its real path.
    */
   const usageQuery = async (workspaceId: string, paseo: unknown) => {
@@ -73,7 +76,10 @@ export function createBoardService({ resolveWorkspace, readInventory = (director
     if (resolved.flavor === "gsd-core") return { workspaceId, flavor: "gsd-core" as const, roots, shipped: [], current: null, budgetMs: USAGE_BUDGET_MS };
     const path = find(workspaceId)?.observer.snapshot().path;
     const milestones = path?.roadmap.milestones ?? [];
-    const shipped = milestones.flatMap((milestone) => milestone.shipped ? [[milestone.shipped, milestone.id] as const] : []);
+    const shippedMilestones = milestones.flatMap(({ id, slug, shipped }) => shipped ? [{ id, slug, shipped }] : []);
+    // Each ship commit's time, from Git, so the day a milestone ships and the next starts splits at the right moment.
+    const times = await shipTimes(resolved.root, shippedMilestones).catch(() => new Map<string, string>());
+    const shipped = shippedMilestones.map(({ id, shipped: date }) => [date, id, times.get(id) ?? null] as const);
     const current = milestones.find((milestone) => milestone.current)?.id ?? /M\d{3,}/.exec(path?.state.branch ?? "")?.[0] ?? null;
     return { workspaceId, flavor: "gsd-path" as const, roots, shipped, current, budgetMs: USAGE_BUDGET_MS };
   };

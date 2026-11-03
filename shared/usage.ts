@@ -70,7 +70,7 @@ export const BoardUsageSchema = z.object({
   phases: z.array(UsageSlotSchema.extend({ id: PhaseIdSchema, durationS: SecondsSchema }).strict()).max(256),
   /**
    * Turns and cost per milestone and lane in each ten-minute bucket that had any, oldest first. A milestone is told from its
-   * neighbours by ship date, as the cost split is, so a task id is only meaningful together with its milestone.
+   * neighbours by ship commit, as the cost split is, so a task id is only meaningful together with its milestone.
    */
   activity: z.array(z.object({ milestone: MilestoneIdSchema.nullable(), lane: ActivityLaneSchema, at: TimestampSchema, turns: CountSchema, cost: CostSchema.nullable() }).strict()).max(ACTIVITY_LIMIT),
   /** More buckets had activity than the limit; the oldest are left out. */

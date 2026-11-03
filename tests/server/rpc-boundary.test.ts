@@ -8,6 +8,7 @@ import type { BoardResponse } from "../../shared/board-rpc";
 import { boardRpc } from "../../shared/board-rpc";
 import { ledgerRpc, usageRpc } from "../../shared/usage";
 import { FixtureWorkspace } from "../helpers/fixture-workspace";
+import { shippedFiles } from "../fixtures/path-fixtures";
 
 describe("board RPC boundary", () => {
   it("reads the daemon workspaceDirectory from the production RPC context", async () => {
@@ -34,6 +35,26 @@ describe("board RPC boundary", () => {
     await expect(usageRpc.input.parseAsync({ workspaceId: "selected", root: "/tmp" })).rejects.toBeDefined();
     await expect(ledgerRpc.input.parseAsync({ workspaceId: "selected", offset: 0, limit: 501 })).rejects.toBeDefined();
     await expect(ledgerRpc.input.parseAsync({ workspaceId: "selected", offset: 0, limit: 200, sessionDir: "/home" })).rejects.toBeDefined();
+  });
+
+  it("splits a GSD Path workspace's usage at each ship commit, and at its ship date when Git gives no time", async () => {
+    const workspace = await FixtureWorkspace.create(shippedFiles);
+    const queries: { shipped: readonly (readonly unknown[])[] }[] = [];
+    const counting = { usage: async (query: { shipped: readonly (readonly unknown[])[] }) => { queries.push(query); return { availability: "none" }; }, ledger: async () => { throw new Error("not reached"); } };
+    const asked: { root: string; ids: string[] }[] = [];
+    const service = createBoardService({ resolveWorkspace: async () => workspace.root, usageIndex: counting as never,
+      shipTimes: async (root, milestones) => { asked.push({ root, ids: milestones.map(({ id }) => id) }); return new Map([["M000", "2026-09-05T10:00:45Z"]]); } });
+    await service.handle({ workspaceId: "selected", intent: "refresh" });
+    await service.usage({ workspaceId: "selected" });
+    expect(asked).toEqual([{ root: workspace.root, ids: ["M000"] }]);
+    expect(queries[0].shipped).toEqual([["2026-09-05", "M000", "2026-09-05T10:00:45Z"]]);
+    await service.close();
+    const failing = createBoardService({ resolveWorkspace: async () => workspace.root, usageIndex: counting as never, shipTimes: async () => { throw new Error("git"); } });
+    await failing.handle({ workspaceId: "selected", intent: "refresh" });
+    await failing.usage({ workspaceId: "selected" });
+    expect(queries[1].shipped).toEqual([["2026-09-05", "M000", null]]);
+    await failing.close();
+    await workspace.cleanup();
   });
 
   it("reads host usage only for a GSD workspace, with its own flavor and roots", async () => {

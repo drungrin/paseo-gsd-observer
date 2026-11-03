@@ -54,6 +54,18 @@ describe("usage index", () => {
     expect((await index().usage(query({ current: null }))).milestones).toEqual([{ id: null, turns: 4, tokens: 3582, cost: 0.28 }]);
   });
 
+  it("splits usage at the ship commit's time when Git gives one, so a day shared by two milestones is split", async () => {
+    // M001 shipped on 2026-09-10 between the two Codex turns (10:00:31 and 10:01:01); M002 started the same day.
+    for (const at of ["2026-09-10T10:00:45Z", "2026-09-10T07:00:45-03:00"]) {
+      const usage = await index().usage(query({ shipped: [["2026-09-10", "M001", at]] }));
+      expect(usage.milestones.map(({ id, turns, tokens }) => ({ id, turns, tokens }))).toEqual([{ id: "M001", turns: 3, tokens: 432 + 1050 }, { id: "M002", turns: 1, tokens: 2100 }]);
+    }
+    // A turn at the ship commit's exact time still belongs to the shipped milestone.
+    expect((await index().usage(query({ shipped: [["2026-09-10", "M001", "2026-09-10T10:01:01.000Z"]] }))).milestones.map(({ id }) => id)).toEqual(["M001"]);
+    // Without a time, the whole ship date counts toward the shipped milestone.
+    expect((await index().usage(query({ shipped: [["2026-09-10", "M001", null]] }))).milestones.map(({ id, turns }) => [id, turns])).toEqual([["M001", 4]]);
+  });
+
   it("spends per task and counts turns in ten-minute buckets per lane", async () => {
     await write(join(base, "codex", "2026", "09", "10", "worker.jsonl"), codexWorker(root, "T007"));
     const usage = await index().usage(query());

@@ -90,7 +90,7 @@ export function roadmapNotes(usage: UsageViewState): string[] {
   const notice = usageNotice(usage);
   return [
     "Statuses and ship dates as recorded in the roadmap and the archive manifests, not verified integration.",
-    "Usage dated on or before a milestone's ship date counts toward it; later usage counts toward the current milestone, as the GSD Path daemon splits it.",
+    "Usage up to a milestone's ship commit counts toward it; later usage counts toward the current milestone, as the GSD Path daemon splits it. Without the commit's time from Git, the whole ship date counts toward the milestone that shipped.",
     ...(notice ? [`Usage: ${notice}`] : []),
     ...(unattributed?.turns ? [`Usage not tied to a roadmap milestone: ${slotSummary(unattributed)} · ${tokens(unattributed.tokens)} tokens.`] : []),
   ];

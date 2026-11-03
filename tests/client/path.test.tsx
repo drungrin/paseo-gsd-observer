@@ -387,7 +387,7 @@ describe("GSD Path timeline", () => {
       expect(timelineNotes()).toHaveLength(3);
       const notes = timelineNotes({ milestones: true, earlier: true });
       expect(notes).toHaveLength(5);
-      expect(notes[3]).toContain("A day on which one milestone shipped and the next began counts entirely with the one that shipped");
+      expect(notes[3]).toContain("turns up to a milestone's ship commit count with it, and later ones with the next");
       expect(notes[4]).toContain("without titles, status or waves");
     });
   });
@@ -396,8 +396,8 @@ describe("GSD Path timeline", () => {
     // Turns the board cannot place on the clock are not about any milestone, whichever is asked for.
     const unplaced = (scope: "all" | "current", path = pathData()) => text(expand(PathTimelineView({ state: state(path), usage: usageView(usageData({ activity: [] })), scope, onScope: vi.fn(), theme, onRefresh: vi.fn() })));
     expect(unplaced("all")).toContain("No host turn in this workspace has a timestamp yet.");
-    // With several milestones, an empty one says why: turns are placed by ship date.
-    expect(unplaced("current")).toContain("No host turn is placed in this milestone yet. Turns are placed by ship date");
+    // With several milestones, an empty one says why: turns are placed by ship commit.
+    expect(unplaced("current")).toContain("No host turn is placed in this milestone yet. Turns up to a milestone's ship commit count with that one");
     const alone = pathData();
     alone.roadmap = { ...alone.roadmap, milestones: alone.roadmap.milestones.filter((milestone) => milestone.id === "M001") };
     expect(unplaced("current", alone)).toContain("No host turn in this workspace has a timestamp yet.");

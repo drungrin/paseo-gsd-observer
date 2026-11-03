@@ -157,7 +157,7 @@ function Latest({ path, theme }: ThemeProps & { path: BoardPath }) {
 }
 
 function ReportCard({ path, usage, theme }: ThemeProps & { path: BoardPath; usage: UsageViewState }) {
-  // The shipped milestone's own share: usage after its ship date counts toward the next one.
+  // The shipped milestone's own share: usage after its ship commit counts toward the next one.
   const id = path.roadmap.milestones.find((milestone) => milestone.current)?.id ?? null;
   const slot = usage.usage?.availability === "available" ? usage.usage.milestones.find((entry) => entry.id === id) : undefined;
   const first = path.timeline.entries[0]?.since ?? null;
@@ -180,7 +180,7 @@ export function overviewNotes(): string[] {
     "Entering a phase is not a passed gate, and a done task is not a review verdict.",
     "The agent status is Paseo's live state for this workspace; it is not read from the project files.",
     USAGE_SOURCE,
-    "Spend per task counts the turns of subagents whose log names that task first. A shipped milestone's spend counts usage up to its ship date.",
+    "Spend per task counts the turns of subagents whose log names that task first. A shipped milestone's spend counts usage up to its ship commit.",
   ];
 }
 

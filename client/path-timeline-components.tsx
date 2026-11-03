@@ -86,18 +86,18 @@ export function timelineNotes({ milestones = false, earlier = false }: { milesto
     "Each block is ten minutes of host turns; a darker block holds more turns. Idle stretches over 90 minutes fold into the ≈ breaks.",
     "A task's lane holds the turns of subagents (Claude Code sidechains and spawned Codex workers) whose log names that task first; a reviewer reading a wave lands in its first task's lane. Sessions nobody spawned are the orchestrator.",
     "Times are local. A wave's band runs from its tasks' first turn to their last.",
-    ...(milestones ? ["Task ids start over in every milestone, so turns are placed by milestone as the cost split places them: by ship date. A day on which one milestone shipped and the next began counts entirely with the one that shipped."] : []),
+    ...(milestones ? ["Task ids start over in every milestone, so turns are placed by milestone as the cost split places them: turns up to a milestone's ship commit count with it, and later ones with the next. Without the commit's time from Git, the whole ship date counts with the milestone that shipped."] : []),
     ...(earlier ? ["Only the current milestone's plan is read, so an earlier milestone shows its task ids and turns without titles, status or waves."] : []),
   ];
 }
 
 /**
  * Why one milestone's chart is empty although the workspace has turns, once there are several milestones to tell apart: turns are
- * placed by ship date, so a milestone that began the day the last one shipped has none of its own until the next day.
+ * placed by ship commit, so a milestone that just began has none of its own until its first turn after the last ship commit.
  */
 export const emptyMilestoneNotice = (usage: UsageViewState, scope: UsageScope, several: boolean): string | null =>
   several && scope !== "all" && usage.usage?.availability === "available" && usage.usage.activity.length === 0 && usage.usage.totals.turns > 0
-    ? "No host turn is placed in this milestone yet. Turns are placed by ship date: those on the day a milestone shipped count with that one, and the next milestone starts the day after."
+    ? "No host turn is placed in this milestone yet. Turns up to a milestone's ship commit count with that one, and the next milestone starts after it; without the commit's time from Git, it starts the day after the ship date."
     : null;
 
 /** What qualifies the recorder: the usage qualifiers, and activity left out past the limit. */

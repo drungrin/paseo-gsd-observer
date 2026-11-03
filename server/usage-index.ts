@@ -33,7 +33,8 @@ type Head = { dev: number; ino: number; size: number; cwd: string | null };
  * `budgetMs` starts when the request's turn comes, not while it waits behind another workspace's. `milestone` limits the activity and
  * the per-task figures to one milestone; without it the activity covers the workspace and the tasks are the current milestone's.
  */
-export type UsageQuery = { workspaceId: string; flavor: SessionFlavor; roots: readonly string[]; shipped: readonly (readonly [string, string])[]; current: string | null; budgetMs: number; milestone?: UsageScope };
+/** `shipped` holds each shipped milestone's ship date, id and, when Git gave it, the ship commit's time. */
+export type UsageQuery = { workspaceId: string; flavor: SessionFlavor; roots: readonly string[]; shipped: readonly (readonly [date: string, id: string, at?: string | null])[]; current: string | null; budgetMs: number; milestone?: UsageScope };
 /** `anchor` is the total the first page reported: later pages page through those turns, so new ones never repeat a row. */
 export type LedgerQuery = UsageQuery & { offset: number; limit: number; anchor: number | null };
 export type UsageIndex = { usage(query: UsageQuery): Promise<BoardUsage>; ledger(query: LedgerQuery): Promise<LedgerPage> };
@@ -274,10 +275,14 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
   /** GSD Core plans belong to no milestone. */
   const untagged = <T extends { milestone: unknown }>(entries: readonly T[]) => entries.map(({ milestone: _milestone, ...entry }) => entry);
 
-  /** The daemon's `spend_for`: a record dated on or before a milestone's ship date belongs to the earliest such milestone, later ones to the current milestone. */
+  /**
+   * The daemon's `spend_for`: a record at or before a milestone's ship time belongs to the earliest such milestone, later ones to
+   * the current milestone. The ship time is the ship commit's when Git gave it; otherwise the whole ship date counts.
+   */
   function summarize(query: UsageQuery, collected: Collected): BoardUsage {
     const { records, config } = collected;
-    const shipped = [...query.shipped].sort(([left], [right]) => left.localeCompare(right));
+    const end = ([date, , at]: UsageQuery["shipped"][number]) => { const exact = at ? Date.parse(at) : Number.NaN; return Number.isNaN(exact) ? Date.parse(`${date}T23:59:59.999Z`) : exact; };
+    const shipped = query.shipped.map((entry) => [end(entry), entry[1]] as const).filter(([time]) => !Number.isNaN(time)).sort(([left], [right]) => left - right);
     const totals = { turns: 0, prompts: 0, tokensIn: 0, tokensCached: 0, tokensOut: 0, cost: 0, pricedTurns: 0, durationS: 0, timedTurns: 0 };
     const prompts = new Set<string | null>();
     const models = new Map<string, UsageSlot & { priced: number; model: string | null; host: HostName }>();
@@ -310,9 +315,9 @@ export function createUsageIndex({ sessionDirs, configPath = process.env.GSD_DAE
       const modelSlot = models.get(key) ?? { ...slot(), model: model(record.model), host: record.host };
       models.set(key, modelSlot);
       add(modelSlot, tokens, cost);
-      const day = (record.at ?? "").slice(0, 10);
+      const at = record.at ? Date.parse(record.at) : Number.NaN;
       // GSD Core records no ship dates, so its usage is split by plan and phase instead of by milestone.
-      const placed = core ? null : (day ? shipped.find(([date]) => day <= date)?.[1] : undefined) ?? query.current;
+      const placed = core ? null : (Number.isNaN(at) ? undefined : shipped.find(([time]) => at <= time)?.[1]) ?? query.current;
       const milestone = tag(placed);
       if (!core) {
         const milestoneSlot = milestones.get(placed) ?? slot();
