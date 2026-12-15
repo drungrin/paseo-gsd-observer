@@ -469,6 +469,9 @@ describe("Overview needs", () => {
 
     expect(view({ agent: { status: "running", since: null } }).content).toContain("Agent running");
     expect(view({ agent: { status: "done", since: null } }).content).toContain("Agents idle");
+    expect(view({ agent: { status: "waiting", since: null } }).content).toContain("Agent waiting on background work");
+    // A status a newer Paseo adds draws no chip instead of breaking the panel.
+    expect(() => view({ agent: { status: "paused", since: null } as unknown as WorkspaceAgent })).not.toThrow();
     const quiet = view().content;
     expect(quiet).not.toContain("Agent running");
     expect(quiet).not.toContain("Agents idle");

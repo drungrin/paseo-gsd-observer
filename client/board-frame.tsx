@@ -137,23 +137,24 @@ export function FilterChip({ label, selected, onPress, theme }: ThemeProps & { l
 }
 
 /** Paseo's live state for the workspace's agents, which the files cannot tell. */
-export type WorkspaceAgent = { status: "needs_input" | "failed" | "running" | "attention" | "done"; since: string | null } | null;
+export type WorkspaceAgent = { status: "needs_input" | "failed" | "running" | "waiting" | "attention" | "done"; since: string | null } | null;
 
 /** One thing waiting on a person; `tab` is where it can be seen in full. */
 export type Need = { tone: Tone; title: string; detail: string | null; tab: BoardTab | null };
 
 const AGENT_VIEW = {
   running: { tone: "accent", label: "Agent running" },
+  waiting: { tone: "accent", label: "Agent waiting on background work" },
   needs_input: { tone: "warning", label: "Agent waiting for you" },
   attention: { tone: "warning", label: "Agent finished · needs a look" },
   failed: { tone: "danger", label: "Agent failed" },
   done: { tone: "neutral", label: "Agents idle" },
 } as const;
 
-/** Paseo's live status for the workspace's agents. */
+/** Paseo's live status for the workspace's agents; a status a newer Paseo added, and this panel does not know yet, shows no chip. */
 export function AgentChip({ agent, theme }: ThemeProps & { agent: WorkspaceAgent }) {
-  if (!agent) return null;
-  const view = AGENT_VIEW[agent.status];
+  const view = agent ? AGENT_VIEW[agent.status] as (typeof AGENT_VIEW)[keyof typeof AGENT_VIEW] | undefined : undefined;
+  if (!agent || !view) return null;
   const color = toneColor(theme, view.tone);
   const moving = agent.status === "running" || agent.status === "needs_input";
   return <View style={{ flexDirection: "row", alignItems: "center", gap: 2, minHeight: 28, paddingLeft: moving ? 0 : 10, paddingRight: 12, borderRadius: 999, backgroundColor: tint(theme, color, 0.14) }}>
